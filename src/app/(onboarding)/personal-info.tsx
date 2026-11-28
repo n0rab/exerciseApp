@@ -1,3 +1,4 @@
+import { createProfile } from '@/services/api';
 import { saveUser } from '@/services/userStorage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -29,14 +30,23 @@ export default function PersonalInfoScreen() {
       Number(height) <= 0 ||
       Number(weight) <= 0 ||
       (experience !== 'Beginner' &&
-       experience !== 'Intermediate')
+        experience !== 'Intermediate')
     ) {
       setError('Please fill in all fields correctly.');
       return;
     }
-  
+
     try {
+      const response = await createProfile({
+        name: `${firstName} ${lastName}`,
+        age: Number(age),
+        height: Number(height),
+        weight: Number(weight),
+        fitnessLevel: experience,
+      });
+
       await saveUser({
+        userId: response.user_id,
         firstName,
         lastName,
         email,
@@ -46,14 +56,11 @@ export default function PersonalInfoScreen() {
         experience,
         profileCompleted: true,
       });
-  
-      setError('');
-      console.log('User profile saved successfully');
-      router.replace('/(tabs)');
-  
-    } catch (error) {
-      setError('Could not save profile. Please try again.');
-      console.error(error);
+
+      router.replace('/');
+
+    } catch {
+      setError('Could not create profile. Please try again.');
     }
   }
 

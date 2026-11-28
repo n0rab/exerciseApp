@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type UserProfile = {
+  userId: string;
   firstName: string;
   lastName: string;
   email: string;

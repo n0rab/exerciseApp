@@ -7,23 +7,32 @@ export type BaselineStep = {
     weightKg?: number;
     reps?: number;
     askQuestion?: boolean;
+    autoStop?: boolean;
+    preparationSeconds?: number;
+    cooldownSeconds?: number;
 };
 
 export const baselineProtocol: BaselineStep[] = [
+
     {
         id: 'rest',
         title: 'Resting muscle activity',
         instruction: 'Sit still with your arms relaxed.',
         durationSeconds: 10,
         restSeconds: 0,
+        autoStop: true,
     },
+
 
     ...[1, 2, 3].map((n) => ({
         id: `mvc_right_${n}`,
         title: `MVC – Right arm (${n}/3)`,
         instruction: 'Keep your elbow at 90°, palm up, and pull up as hard as you can.',
         durationSeconds: 5,
-        restSeconds: 60,
+        restSeconds: 5,
+        autoStop: true,
+        preparationSeconds: 3,
+        cooldownSeconds: 2,
     })),
 
     ...[1, 2, 3].map((n) => ({
@@ -31,7 +40,10 @@ export const baselineProtocol: BaselineStep[] = [
         title: `MVC – Left arm (${n}/3)`,
         instruction: 'Keep your elbow at 90°, palm up, and pull up as hard as you can.',
         durationSeconds: 5,
-        restSeconds: 60,
+        restSeconds: 5,
+        autoStop: true,
+        preparationSeconds: 3,
+        cooldownSeconds: 2,
     })),
 
     {

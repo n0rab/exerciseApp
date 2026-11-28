@@ -1,4 +1,5 @@
-import { connectSensors } from '@/services/api';
+import { connectSensors, createSession } from '@/services/api';
+import { getUser } from '@/services/userStorage';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -12,6 +13,7 @@ export default function ConnectSensorsScreen() {
     const [imuConnected, setImuConnected] = useState(false);
     const [connecting, setConnecting] = useState(false);
     const [error, setError] = useState('');
+    const [creatingSession, setCreatingSession] = useState(false);
 
     const allConnected = emgConnected && imuConnected;
 
@@ -36,6 +38,35 @@ export default function ConnectSensorsScreen() {
 
         } finally {
             setConnecting(false);
+        }
+    }
+
+    async function handleStartSession() {
+        if (!allConnected || connecting || creatingSession) return;
+
+        setCreatingSession(true);
+        setError('');
+
+        try {
+            const user = await getUser();
+
+            if (!user || !user.userId) {
+                throw new Error('No user profile found.');
+            }
+
+            const response = await createSession(user.userId);
+
+            router.push({
+                pathname: '/baseline-session',
+                params: {
+                    sessionId: response.session_id,
+                },
+            });
+
+        } catch {
+            setError('Could not create session. Please try again.');
+        } finally {
+            setCreatingSession(false);
         }
     }
 
@@ -133,11 +164,13 @@ export default function ConnectSensorsScreen() {
                         styles.button,
                         (!allConnected || connecting) && styles.disabledButton
                     ]}
-                    disabled={!allConnected || connecting}
-                    onPress={() => router.push('/baseline-session')}
+                    disabled={!allConnected || connecting || creatingSession}
+                    onPress={handleStartSession}
                 >
                     <Text style={styles.buttonText}>
-                        Start baseline session
+                        {creatingSession
+                            ? 'Creating session...'
+                            : 'Start baseline session'}
                     </Text>
                 </Pressable>
 
