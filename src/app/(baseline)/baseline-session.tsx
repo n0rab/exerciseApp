@@ -5,6 +5,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Circle } from 'react-native-svg';
 
 export default function BaselineSessionScreen() {
     const router = useRouter();
@@ -22,6 +23,10 @@ export default function BaselineSessionScreen() {
     const [quality, setQuality] = useState<'OK' | 'redo' | null>(null);
     const [resting, setResting] = useState(false);
     const [restRemaining, setRestRemaining] = useState(0);
+    const [showQuestion, setShowQuestion] = useState(false);
+    const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
+    const [answers, setAnswers] = useState<Record<string, string>>({});
+    const [completedSteps, setCompletedSteps] = useState<string[]>([]);
 
     useEffect(() => {
         if (!recording) return;
@@ -53,6 +58,13 @@ export default function BaselineSessionScreen() {
     const totalSteps = baselineProtocol.length;
     const preparationSeconds = currentStep.preparationSeconds ?? 0;
     const cooldownSeconds = currentStep.cooldownSeconds ?? 0;
+    const radius = 100;
+    const circumference = 2 * Math.PI * radius;
+    const restProgress = currentStep.restSeconds > 0
+        ? restRemaining / currentStep.restSeconds
+        : 0;
+
+    const strokeDashoffset = circumference * (1 - restProgress);
 
     const totalRecordingSeconds =
         preparationSeconds +
@@ -119,10 +131,39 @@ export default function BaselineSessionScreen() {
             setRecordingComplete(true);
             setQuality(result.quality);
 
+            if (result.quality === 'OK') {
+                setCompletedSteps(previous =>
+                    previous.includes(currentStep.id)
+                        ? previous
+                        : [...previous, currentStep.id]
+                );
+            }
+
             console.log('Recording result:', result);
 
         } catch {
             setError('Could not stop recording. Please try again.');
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    async function handleCancelRecording() {
+        if (loading || !recording) return;
+
+        setLoading(true);
+        setError('');
+
+        try {
+            await stopRecording();
+
+            setRecording(false);
+            setRecordingComplete(false);
+            setElapsedSeconds(0);
+            setQuality(null);
+
+        } catch {
+            setError('Could not cancel recording. Please try again.');
         } finally {
             setLoading(false);
         }
@@ -154,8 +195,46 @@ export default function BaselineSessionScreen() {
         if (stepIndex < totalSteps - 1) {
             setStepIndex(stepIndex + 1);
         } else {
-            router.push('/baseline-complete');
+            router.push({
+                pathname: '/baseline-complete',
+                params: {
+                    sessionId,
+                    completedSteps: JSON.stringify(completedSteps)
+                }
+            });
         }
+    }
+
+    function handleSkipStep() {
+        if (recording || loading) return;
+
+        setRecordingComplete(false);
+        setElapsedSeconds(0);
+        setQuality(null);
+        setError('');
+        setResting(false);
+        setRestRemaining(0);
+        setShowQuestion(false);
+        setSelectedAnswer(null);
+
+        if (stepIndex < totalSteps - 1) {
+            setStepIndex(stepIndex + 1);
+        }
+    }
+
+    function handlePreviousStep() {
+        if (recording || loading || stepIndex === 0) return;
+
+        setRecordingComplete(false);
+        setElapsedSeconds(0);
+        setQuality(null);
+        setError('');
+        setResting(false);
+        setRestRemaining(0);
+        setShowQuestion(false);
+        setSelectedAnswer(null);
+
+        setStepIndex(stepIndex - 1);
     }
 
     function handleRedo() {
@@ -172,6 +251,28 @@ export default function BaselineSessionScreen() {
 
         setRestRemaining(currentStep.restSeconds);
         setResting(true);
+    }
+
+    function handleShowQuestion() {
+        setSelectedAnswer(null);
+        setShowQuestion(true);
+    }
+
+    function handleSubmitAnswer() {
+        if (selectedAnswer === null) return;
+
+        setAnswers(previous => ({
+            ...previous,
+            [currentStep.id]: selectedAnswer,
+        }));
+
+        setShowQuestion(false);
+
+        if (currentStep.restSeconds > 0) {
+            handleStartRest();
+        } else {
+            handleNext();
+        }
     }
 
     async function handleExit() {
@@ -241,6 +342,129 @@ export default function BaselineSessionScreen() {
         </Modal>
     );
 
+    const debugControls = (
+        __DEV__ && !recording && !loading && (
+            <View style={styles.debugRow}>
+
+                <Pressable
+                    style={[
+                        styles.skipButton,
+                        styles.debugButton,
+                        stepIndex === 0 && styles.debugDisabled
+                    ]}
+                    onPress={handlePreviousStep}
+                    disabled={stepIndex === 0}
+                >
+                    <Text style={styles.skipButtonText}>
+                        ← Previous step
+                    </Text>
+                </Pressable>
+
+                <Pressable
+                    style={[
+                        styles.skipButton,
+                        styles.debugButton,
+                        stepIndex === totalSteps - 1 &&
+                        styles.debugDisabled
+                    ]}
+                    onPress={handleSkipStep}
+                    disabled={stepIndex === totalSteps - 1}
+                >
+                    <Text style={styles.skipButtonText}>
+                        Skip step →
+                    </Text>
+                </Pressable>
+
+            </View>
+        )
+    );
+
+    if (showQuestion) {
+        return (
+            <SafeAreaView style={styles.container}>
+                {exitModal}
+                <View style={styles.restContent}>
+
+                    <View style={styles.restHeader}>
+                        <Text style={styles.subtitle}>
+                            Baseline session
+                        </Text>
+
+                        <Pressable
+                            onPress={() => setShowExitModal(true)}
+                        >
+                            <Ionicons
+                                name="close"
+                                size={28}
+                                color="#666666"
+                            />
+                        </Pressable>
+                    </View>
+
+                    <View style={styles.restCenter}>
+
+                        <Ionicons
+                            name="chatbubble-outline"
+                            size={48}
+                            color="#3659E3"
+                        />
+
+                        <Text style={styles.questionTitle}>
+                            How did that feel?
+                        </Text>
+
+                        <Text style={styles.questionDescription}>
+                            How many more repetitions do you think
+                            you could have completed?
+                        </Text>
+
+                        <View style={styles.answerGrid}>
+                            {['0', '1', '2', '3', '4', '5+'].map(answer => (
+                                <Pressable
+                                    key={answer}
+                                    style={[
+                                        styles.answerButton,
+                                        selectedAnswer === answer &&
+                                        styles.selectedAnswerButton
+                                    ]}
+                                    onPress={() => setSelectedAnswer(answer)}
+                                >
+                                    <Text style={[
+                                        styles.answerText,
+                                        selectedAnswer === answer &&
+                                        styles.selectedAnswerText
+                                    ]}>
+                                        {answer}
+                                    </Text>
+                                </Pressable>
+                            ))}
+                        </View>
+
+                        <Text style={styles.description}>
+                            Repetitions remaining
+                        </Text>
+
+                    </View>
+
+                    <Pressable
+                        style={[
+                            styles.button,
+                            selectedAnswer === null &&
+                            styles.restDisabledButton
+                        ]}
+                        onPress={handleSubmitAnswer}
+                        disabled={selectedAnswer === null}
+                    >
+                        <Text style={styles.buttonText}>
+                            Continue
+                        </Text>
+                    </Pressable>
+
+                </View>
+            </SafeAreaView>
+        );
+    }
+
     if (resting) {
         return (
             <SafeAreaView style={styles.container}>
@@ -272,6 +496,37 @@ export default function BaselineSessionScreen() {
                         </Text>
 
                         <View style={styles.restCircle}>
+                            <Svg
+                                width={220}
+                                height={220}
+                                viewBox="0 0 220 220"
+                                style={StyleSheet.absoluteFillObject}
+                            >
+                                <Circle
+                                    cx={110}
+                                    cy={110}
+                                    r={radius}
+                                    stroke="#DDDDDD"
+                                    strokeWidth={8}
+                                    fill="none"
+                                />
+
+                                {restRemaining > 0 && (
+                                    <Circle
+                                        cx={110}
+                                        cy={110}
+                                        r={radius}
+                                        stroke="#3659E3"
+                                        strokeWidth={8}
+                                        fill="none"
+                                        strokeDasharray={`${circumference} ${circumference}`}
+                                        strokeDashoffset={strokeDashoffset}
+                                        strokeLinecap="round"
+                                        transform="rotate(-90 110 110)"
+                                    />
+                                )}
+                            </Svg>
+
                             <Text style={styles.restTimer}>
                                 {String(Math.floor(restRemaining / 60)).padStart(2, '0')}:
                                 {String(restRemaining % 60).padStart(2, '0')}
@@ -312,6 +567,17 @@ export default function BaselineSessionScreen() {
                             Next step
                         </Text>
                     </Pressable>
+
+                    {__DEV__ && restRemaining > 0 && (
+                        <Pressable
+                            style={styles.skipButton}
+                            onPress={() => setRestRemaining(0)}
+                        >
+                            <Text style={styles.skipButtonText}>
+                                Skip rest (debug)
+                            </Text>
+                        </Pressable>
+                    )}
 
                 </View>
             </SafeAreaView>
@@ -465,16 +731,36 @@ export default function BaselineSessionScreen() {
                 {recording && (
                     <Pressable
                         style={[styles.button, styles.stopButton]}
-                        onPress={handleStop}
+                        onPress={
+                            currentStep.autoStop
+                                ? handleCancelRecording
+                                : handleStop
+                        }
                         disabled={loading}
                     >
                         <Text style={styles.buttonText}>
-                            {loading ? 'Stopping...' : 'Stop recording'}
+                            {currentStep.autoStop
+                                ? (loading ? 'Cancelling...' : 'Cancel recording')
+                                : (loading ? 'Stopping...' : 'Stop recording')}
                         </Text>
                     </Pressable>
                 )}
 
                 {recordingComplete && quality === 'OK' &&
+                    currentStep.askQuestion && (
+                        <Pressable
+                            style={styles.button}
+                            onPress={handleShowQuestion}
+                            disabled={loading}
+                        >
+                            <Text style={styles.buttonText}>
+                                Continue
+                            </Text>
+                        </Pressable>
+                    )}
+
+                {recordingComplete && quality === 'OK' &&
+                    !currentStep.askQuestion &&
                     currentStep.restSeconds > 0 && !resting && (
                         <Pressable
                             style={styles.button}
@@ -488,6 +774,7 @@ export default function BaselineSessionScreen() {
                     )}
 
                 {recordingComplete && quality === 'OK' &&
+                    !currentStep.askQuestion &&
                     (currentStep.restSeconds === 0 ||
                         (resting && restRemaining === 0)) && (
                         <Pressable
@@ -514,6 +801,8 @@ export default function BaselineSessionScreen() {
                         </Text>
                     </Pressable>
                 )}
+
+                {debugControls}
 
             </ScrollView>
         </SafeAreaView>
@@ -690,11 +979,10 @@ const styles = StyleSheet.create({
         width: 220,
         height: 220,
         borderRadius: 110,
-        borderWidth: 8,
-        borderColor: '#3659E3',
         justifyContent: 'center',
         alignItems: 'center',
         backgroundColor: '#FFFFFF',
+        position: 'relative',
     },
     restTimer: {
         fontSize: 48,
@@ -717,5 +1005,75 @@ const styles = StyleSheet.create({
     },
     restDisabledButton: {
         backgroundColor: '#CCCCCC',
+    },
+    questionTitle: {
+        fontSize: 28,
+        fontWeight: 'bold',
+        color: '#222222',
+        textAlign: 'center',
+        marginTop: 24,
+        marginBottom: 16,
+    },
+    questionDescription: {
+        fontSize: 16,
+        color: '#666666',
+        textAlign: 'center',
+        lineHeight: 24,
+        marginBottom: 32,
+    },
+    answerGrid: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        justifyContent: 'center',
+        gap: 12,
+        width: '100%',
+        marginBottom: 16,
+    },
+    answerButton: {
+        width: '29%',
+        height: 80,
+        backgroundColor: '#FFFFFF',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#DDDDDD',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    selectedAnswerButton: {
+        backgroundColor: '#3659E3',
+        borderColor: '#3659E3',
+    },
+    answerText: {
+        fontSize: 28,
+        fontWeight: 'bold',
+        color: '#222222',
+    },
+    selectedAnswerText: {
+        color: '#FFFFFF',
+    },
+    skipButton: {
+        marginTop: 24,
+        padding: 12,
+        alignItems: 'center',
+        borderWidth: 1,
+        borderColor: '#AAAAAA',
+        borderStyle: 'dashed',
+        borderRadius: 12,
+    },
+    skipButtonText: {
+        color: '#888888',
+        fontSize: 14,
+    },
+    debugRow: {
+        flexDirection: 'row',
+        gap: 12,
+        marginTop: 24,
+    },
+    debugButton: {
+        flex: 1,
+        marginTop: 0,
+    },
+    debugDisabled: {
+        opacity: 0.3,
     },
 });
