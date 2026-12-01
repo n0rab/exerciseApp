@@ -1,5 +1,11 @@
 import { baselineProtocol } from '@/constants/baselineProtocol';
-import { startRecording, stopRecording } from '@/services/api';
+import {
+    cancelRecording,
+    cancelSession,
+    discardRecording,
+    saveRecordingAnswer,
+    startRecording, stopRecording
+} from '@/services/api';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -27,6 +33,8 @@ export default function BaselineSessionScreen() {
     const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
     const [answers, setAnswers] = useState<Record<string, string>>({});
     const [completedSteps, setCompletedSteps] = useState<string[]>([]);
+    const [recordingId, setRecordingId] = useState<string | null>(null);
+    const [qualityIssues, setQualityIssues] = useState<string[]>([]);
 
     useEffect(() => {
         if (!recording) return;
@@ -105,7 +113,13 @@ export default function BaselineSessionScreen() {
                 throw new Error('No session ID found.');
             }
 
-            await startRecording(sessionId, currentStep.id);
+            const response = await startRecording(
+                sessionId,
+                currentStep.id,
+                currentStep.weightKg
+            );
+
+            setRecordingId(response.recording_id);
 
             setElapsedSeconds(0);
             setRecordingComplete(false);
@@ -125,13 +139,14 @@ export default function BaselineSessionScreen() {
         setError('');
 
         try {
-            const result = await stopRecording();
+            const result = await stopRecording(sessionId);
 
             setRecording(false);
             setRecordingComplete(true);
-            setQuality(result.quality);
+            setQuality(result.quality.ok ? 'OK' : 'redo');
+            setQualityIssues(result.quality.issues);
 
-            if (result.quality === 'OK') {
+            if (result.quality.ok) {
                 setCompletedSteps(previous =>
                     previous.includes(currentStep.id)
                         ? previous
@@ -155,12 +170,14 @@ export default function BaselineSessionScreen() {
         setError('');
 
         try {
-            await stopRecording();
+            await cancelRecording(sessionId);
 
             setRecording(false);
             setRecordingComplete(false);
             setElapsedSeconds(0);
             setQuality(null);
+            setQualityIssues([]);
+            setRecordingId(null);
 
         } catch {
             setError('Could not cancel recording. Please try again.');
@@ -237,13 +254,30 @@ export default function BaselineSessionScreen() {
         setStepIndex(stepIndex - 1);
     }
 
-    function handleRedo() {
-        if (recording || loading) return;
+    async function handleRedo() {
+        if (recording || loading || !recordingId) return;
 
-        setRecordingComplete(false);
-        setElapsedSeconds(0);
-        setQuality(null);
+        setLoading(true);
         setError('');
+
+        try {
+            await discardRecording(sessionId, recordingId);
+
+            setRecordingComplete(false);
+            setElapsedSeconds(0);
+            setQuality(null);
+            setQualityIssues([]);
+            setRecordingId(null);
+
+            setCompletedSteps(previous =>
+                previous.filter(id => id !== currentStep.id)
+            );
+
+        } catch {
+            setError('Could not discard recording. Please try again.');
+        } finally {
+            setLoading(false);
+        }
     }
 
     function handleStartRest() {
@@ -258,20 +292,36 @@ export default function BaselineSessionScreen() {
         setShowQuestion(true);
     }
 
-    function handleSubmitAnswer() {
-        if (selectedAnswer === null) return;
+    async function handleSubmitAnswer() {
+        if (selectedAnswer === null || !recordingId || loading) return;
 
-        setAnswers(previous => ({
-            ...previous,
-            [currentStep.id]: selectedAnswer,
-        }));
+        setLoading(true);
+        setError('');
 
-        setShowQuestion(false);
+        try {
+            await saveRecordingAnswer(
+                sessionId,
+                recordingId,
+                Number(selectedAnswer)
+            );
 
-        if (currentStep.restSeconds > 0) {
-            handleStartRest();
-        } else {
-            handleNext();
+            setAnswers(previous => ({
+                ...previous,
+                [currentStep.id]: selectedAnswer,
+            }));
+
+            setShowQuestion(false);
+
+            if (currentStep.restSeconds > 0) {
+                handleStartRest();
+            } else {
+                handleNext();
+            }
+
+        } catch {
+            setError('Could not save your answer. Please try again.');
+        } finally {
+            setLoading(false);
         }
     }
 
@@ -282,10 +332,10 @@ export default function BaselineSessionScreen() {
         setError('');
 
         try {
-            if (recording) {
-                await stopRecording();
-                setRecording(false);
-            }
+            await cancelSession(sessionId);
+
+            setRecording(false);
+            setRecordingId(null);
 
             setShowExitModal(false);
             router.dismissAll();
@@ -293,7 +343,7 @@ export default function BaselineSessionScreen() {
 
         } catch {
             setShowExitModal(false);
-            setError('Could not stop recording. Please try again.');
+            setError('Could not cancel session. Please try again.');
         } finally {
             setLoading(false);
         }
@@ -419,7 +469,7 @@ export default function BaselineSessionScreen() {
                         </Text>
 
                         <View style={styles.answerGrid}>
-                            {['0', '1', '2', '3', '4', '5+'].map(answer => (
+                            {['0', '1', '2', '3', '4', '5'].map(answer => (
                                 <Pressable
                                     key={answer}
                                     style={[
@@ -446,6 +496,11 @@ export default function BaselineSessionScreen() {
 
                     </View>
 
+                    {error !== '' && (
+                        <Text style={{ color: '#B91C1C', marginBottom: 12 }}>
+                            {error}
+                        </Text>
+                    )}
                     <Pressable
                         style={[
                             styles.button,
@@ -453,10 +508,10 @@ export default function BaselineSessionScreen() {
                             styles.restDisabledButton
                         ]}
                         onPress={handleSubmitAnswer}
-                        disabled={selectedAnswer === null}
+                        disabled={selectedAnswer === null || loading}
                     >
                         <Text style={styles.buttonText}>
-                            Continue
+                            {loading ? 'Saving answer...' : 'Continue'}
                         </Text>
                     </Pressable>
 
@@ -707,8 +762,14 @@ export default function BaselineSessionScreen() {
                             Poor signal quality
                         </Text>
 
+                        {qualityIssues.map((issue, index) => (
+                            <Text key={index} style={styles.qualityIssue}>
+                                • {issue}
+                            </Text>
+                        ))}
+
                         <Text style={styles.description}>
-                            Check your electrodes and try again.
+                            Check your electrodes and sensors and try again.
                         </Text>
                     </View>
                 )}
@@ -1075,5 +1136,10 @@ const styles = StyleSheet.create({
     },
     debugDisabled: {
         opacity: 0.3,
+    },
+    qualityIssue: {
+        fontSize: 14,
+        color: '#B45309',
+        marginTop: 6,
     },
 });
